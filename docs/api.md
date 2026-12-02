@@ -109,6 +109,9 @@ There is no `/pocket/capture`: a row belongs to a table and its fields have type
 
 ## Other apps (Pocket Core links)
 
-Offers `tables:read` (bases, tables, rows, search, lookup, day, summary, CSV) and `tables:write` (add rows, change the rows that
-app added, comment). Also `pocket:search`, `pocket:day` and `pocket:widget`, one route each (above). Events: `tables.record_created`, `tables.record_updated`, `tables.record_deleted`, `tables.reminder` —
+Offers `tables:read` (bases, tables, rows, search, lookup, day, summary, CSV), `tables:write` (add rows, change the rows that
+app added, comment) and `tables:publish` (keep a base of its own: `POST /bases/build` makes a base marked as the app's, or adds
+tables to one it made, never with rows from the spec; then `GET /tables/{id}`, `POST /tables/{id}/records` (`ref` = never added
+twice), `PUT` and `DELETE /records/{id}`, only in that base and only on rows the app added; the person's other bases stay out of
+reach; Pocket Insights keeps its analyses there). Also `pocket:search`, `pocket:day` and `pocket:widget`, one route each (above). Events: `tables.record_created`, `tables.record_updated`, `tables.record_deleted`, `tables.reminder` —
 each with `table_id`, `table`, `base`, `record_id`, `title`, `values` (text by field name) and `url`.

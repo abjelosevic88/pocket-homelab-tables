@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
@@ -19,7 +20,13 @@ import (
 var linkOffers = []core.Offer{
 	{Scope: "tables:read", Name: "See your tables", Description: "Read your bases, tables and rows (with their values by field name), search them, and see the rows with a date on a day or about a person — for your journal, search, a contact's page, dashboards and Pocket AI."},
 	{Scope: "tables:write", Name: "Add rows to your tables", Description: "Add a row to one of your tables (an answer to a form, a step of an automation) and comment on a row. It may change only the rows that app added itself."},
+	{Scope: scopePublish, Name: "Keep a base of its own", Description: "Make a new base of its own with its tables and fields, and add, change and remove the rows it put there (results it keeps up to date for you, such as Pocket Insights' analyses). It cannot see or change your other bases."},
 }
+
+// scopePublish lets an app keep a base of its own: it makes the base (marked
+// as made by that app) and only ever reaches that base's tables and the rows
+// it added there.
+const scopePublish = "tables:publish"
 
 // portable is what Pocket Move may copy out and bring in for a person
 // (docs/move.md in pocket-homelab-core); Register adds move:export/import.
@@ -56,6 +63,44 @@ var linkRoutes = []linkRoute{
 	{"POST", regexp.MustCompile(`^/api/v1/tables/\d+/records(/batch)?$`), "tables:write"},
 	{"PUT", regexp.MustCompile(`^/api/v1/records/\d+$`), "tables:write"},
 	{"POST", regexp.MustCompile(`^/api/v1/records/\d+/comments$`), "tables:write"},
+	// tables:publish: only the app's own base (checked in publishOwns)
+	{"POST", regexp.MustCompile(`^/api/v1/bases/build$`), scopePublish},
+	{"GET", regexp.MustCompile(`^/api/v1/tables/\d+$`), scopePublish},
+	{"POST", regexp.MustCompile(`^/api/v1/tables/\d+/records(/batch)?$`), scopePublish},
+	{"PUT", regexp.MustCompile(`^/api/v1/records/\d+$`), scopePublish},
+	{"DELETE", regexp.MustCompile(`^/api/v1/records/\d+$`), scopePublish},
+}
+
+// appTemplate marks a base as made by an app (Base.Template).
+func appTemplate(slug string) string { return "app:" + slug }
+
+var (
+	reSheetPath  = regexp.MustCompile(`^/api/v1/tables/(\d+)(/|$)`)
+	reRecordPath = regexp.MustCompile(`^/api/v1/records/(\d+)$`)
+)
+
+// publishOwns checks a request that only tables:publish allows: a table must
+// belong to a base the app made, a row must be one the app added there.
+// Making a base is checked by the build handler itself.
+func (s *Server) publishOwns(ctx context.Context, uid int64, slug string, r *http.Request) bool {
+	ownsSheet := func(id int64) bool {
+		sh, err := s.store.GetSheet(ctx, uid, id)
+		if err != nil {
+			return false
+		}
+		b, err := s.store.GetBase(ctx, uid, sh.BaseID)
+		return err == nil && b.Template == appTemplate(slug)
+	}
+	if m := reSheetPath.FindStringSubmatch(r.URL.Path); m != nil {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		return ownsSheet(id)
+	}
+	if m := reRecordPath.FindStringSubmatch(r.URL.Path); m != nil {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		rec, err := s.store.GetRecord(ctx, uid, id)
+		return err == nil && rec.Source == slug && ownsSheet(rec.SheetID)
+	}
+	return r.URL.Path == "/api/v1/bases/build"
 }
 
 var errLinkScope = errors.New("outside the link's scope")
@@ -91,11 +136,25 @@ func (s *Server) linkUser(ctx context.Context, tok string, r *http.Request) (*st
 	if !in.Active || !in.Delegated() || in.Audience != "tables" || in.User == nil || in.User.Email == "" || in.App == nil || in.App.Slug == "" {
 		return nil, "", http.ErrNoCookie
 	}
-	if !linkAllows(strings.Fields(in.Scope), r) {
+	scopes := strings.Fields(in.Scope)
+	if !linkAllows(scopes, r) {
 		return nil, "", errLinkScope
 	}
 	u, err := s.coreIdentityUser(ctx, in)
-	return u, in.App.Slug, err
+	if err != nil || u == nil {
+		return u, in.App.Slug, err
+	}
+	// allowed only by tables:publish: only the app's own base and rows
+	var others []string
+	for _, sc := range scopes {
+		if sc != scopePublish {
+			others = append(others, sc)
+		}
+	}
+	if !linkAllows(others, r) && !s.publishOwns(ctx, u.ID, in.App.Slug, r) {
+		return nil, "", errLinkScope
+	}
+	return u, in.App.Slug, nil
 }
 
 const linkAppKey ctxKey = 2

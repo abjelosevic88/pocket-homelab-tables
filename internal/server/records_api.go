@@ -349,6 +349,10 @@ func (s *Server) handleDeleteRecord(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if app := linkApp(ctx); app != "" && rec.Source != app {
+		writeErr(w, http.StatusForbidden, "another app may remove only the rows it added")
+		return
+	}
 	s.deleteRows(ctx, uid, rec.SheetID, []int64{rec.ID})
 	w.WriteHeader(http.StatusNoContent)
 }

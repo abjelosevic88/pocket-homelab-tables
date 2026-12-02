@@ -245,6 +245,9 @@ func (s *Server) handleGetSheet(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "table")
 		return
 	}
+	if linkApp(r.Context()) != "" {
+		p.Others = nil // another app sees the table it asked for, not the names of the rest
+	}
 	writeJSON(w, http.StatusOK, p)
 }
 

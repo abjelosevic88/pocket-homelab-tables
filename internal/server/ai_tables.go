@@ -99,6 +99,17 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "nothing to make")
 		return
 	}
+	// another app (tables:publish) makes a base of its own, or adds tables
+	// to one it made; never rows from a spec
+	if app := linkApp(ctx); app != "" {
+		in.Spec.Key, in.Rows = appTemplate(app), false
+		if in.BaseID > 0 {
+			if b, err := s.store.GetBase(ctx, actorID(ctx), in.BaseID); err != nil || b.Template != appTemplate(app) {
+				writeErr(w, http.StatusForbidden, "another app may add tables only to a base it made")
+				return
+			}
+		}
+	}
 	b, err := s.build(ctx, actorID(ctx), in.Spec, in.BaseID, in.Rows)
 	if err != nil {
 		s.userFail(w, err, "make")
